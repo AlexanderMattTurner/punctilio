@@ -33,6 +33,10 @@ set -euo pipefail
 # entry was written to keep out.
 is_excluded() {
   local candidate="$1" exclude
+  # A consumer's template-sync.yaml runs the TEMPLATE's copy of the reusable sync workflow, so a
+  # local copy is a definition nothing in that repo calls. Kept out of EXCLUDE_PATHS, which the
+  # inert-entry report reads as the repo's own list.
+  [[ "$candidate" = .github/workflows/template-sync-reusable.yaml ]] && return 0
   for exclude in "${EXCLUDE_PATHS[@]}"; do
     [[ "$candidate" = "$exclude" || "$candidate" = "$exclude"/* ]] && return 0
   done
@@ -325,35 +329,9 @@ PY
 }
 
 # json_merge_problem FILE — why the merged JSON document FILE must not replace the local file, or
-# nothing when it may. RFC 8259 leaves a duplicate member name to the parser, and jq, Python and
-# JavaScript all keep the LAST one, so a clean line merge where both sides added one key silently
-# drops one side's block. A clean merge can also yield text json.load refuses: a JSONC comment, or a
-# comma one side's edit left dangling. Both keep the local file, and the caller reports the reason.
+# nothing when it may. Either answer keeps the local file, and the caller reports the reason.
 json_merge_problem() {
-  python3 - "$1" <<'PY'
-import json
-import sys
-
-
-class Duplicate(Exception):
-    pass
-
-
-def refuse_duplicates(pairs):
-    names = [name for name, _ in pairs]
-    if len(set(names)) != len(names):
-        raise Duplicate
-    return dict(pairs)
-
-
-with open(sys.argv[1], encoding="utf-8") as document:
-    try:
-        json.load(document, object_pairs_hook=refuse_duplicates)
-    except Duplicate:
-        print("duplicate")
-    except json.JSONDecodeError as err:
-        print(f"invalid: {err}")
-PY
+  python3 "$(dirname "${BASH_SOURCE[0]}")/template-sync-json-check.py" "$1"
 }
 
 # Resolve a single file's sync outcome using a 3-way merge of the file at PREV_SHA

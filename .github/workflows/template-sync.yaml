@@ -130,16 +130,16 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    # Every script the sync runs comes from the template at `template-ref`, so
-    # this repo always runs the template's current sync tooling. `@main` is the
-    # moving ref; to review each tooling change first, pin a commit SHA here and
-    # pass the same SHA as `template-ref`.
+    # Every script the sync runs comes from the template at `template-ref`.
+    # punctilio pins every `uses:` to a commit SHA (lint.yml enforces it), so a
+    # sync-tooling change runs here only after a bump. Bump this line and
+    # `template-ref` together, to the same template commit.
     #
     # A `uses:` line cannot be an expression, so it cannot read
     # TEMPLATE_SYNC_ORG. A fork that hosts its own template sets that variable,
     # which redirects the files the sync copies, and edits the owner on this line
     # to run its own copy of the sync tooling too.
-    uses: AlexanderMattTurner/claude-automation-template/.github/workflows/template-sync-reusable.yaml@main # zizmor: ignore[unpinned-uses] — the moving ref is the design (see above)
+    uses: AlexanderMattTurner/claude-automation-template/.github/workflows/template-sync-reusable.yaml@982dbdcaf5819ced4ee227c8f8f762c7f1e9e687 # pin-comment-ok: the template publishes no release tags; main on 2026-11-29
     # Named one by one: `secrets: inherit` reaches no caller outside the
     # template owner's organization or enterprise, and it would hand the
     # template's scripts every other secret this repo holds.
@@ -148,7 +148,7 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     with:
-      template-ref: main
+      template-ref: 982dbdcaf5819ced4ee227c8f8f762c7f1e9e687
       dry-run: ${{ inputs.dry-run == true }}
       # Paths to exclude from syncing. An entry names one file or one directory,
       # and a directory entry covers every file under it.
