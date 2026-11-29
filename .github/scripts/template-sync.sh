@@ -36,6 +36,7 @@ is_excluded() {
   # A consumer's template-sync.yaml runs the TEMPLATE's copy of the reusable sync workflow, so a
   # local copy is a definition nothing in that repo calls. Kept out of EXCLUDE_PATHS, which the
   # inert-entry report reads as the repo's own list.
+  # allow-unsynced: .github/workflows/template-sync-reusable.yaml — this line is the skip, not a read.
   [[ "$candidate" = .github/workflows/template-sync-reusable.yaml ]] && return 0
   for exclude in "${EXCLUDE_PATHS[@]}"; do
     [[ "$candidate" = "$exclude" || "$candidate" = "$exclude"/* ]] && return 0
