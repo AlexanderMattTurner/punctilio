@@ -50,3 +50,5 @@ If your change adds or modifies a regex, expect both gates to weigh in.
 ## CI
 
 Pull requests run the test and lint workflows on Node 20, 22, and 24; the sharded mutation-testing matrix runs daily. GitHub Actions are SHA-pinned, and the lint workflow rejects unpinned `uses:` references.
+
+To land a pull request, arm auto-merge or add the `merge-bot` label. `merge-bot.yaml` then merges it as a GitHub App, so the merge commit carries a `+0000` timestamp rather than your local UTC offset.
