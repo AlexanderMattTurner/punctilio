@@ -139,7 +139,7 @@ jobs:
     # TEMPLATE_SYNC_ORG. A fork that hosts its own template sets that variable,
     # which redirects the files the sync copies, and edits the owner on this line
     # to run its own copy of the sync tooling too.
-    uses: AlexanderMattTurner/claude-automation-template/.github/workflows/template-sync-reusable.yaml@e76f3486e5df633e17f5e575c753fd41f527b332 # pin-comment-ok: the template publishes no release tags; main on 2026-12-26
+    uses: AlexanderMattTurner/claude-automation-template/.github/workflows/template-sync-reusable.yaml@93e0838ca058f497b194c99610a5ca6a243cbf27 # pin-comment-ok: the template publishes no release tags; main on 2026-12-26
     # Named one by one: `secrets: inherit` reaches no caller outside the
     # template owner's organization or enterprise, and it would hand the
     # template's scripts every other secret this repo holds.
@@ -156,7 +156,7 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_6: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_6 }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     with:
-      template-ref: e76f3486e5df633e17f5e575c753fd41f527b332
+      template-ref: 93e0838ca058f497b194c99610a5ca6a243cbf27
       dry-run: ${{ inputs.dry-run == true }}
       # Paths to exclude from syncing. An entry names one file or one directory,
       # and a directory entry covers every file under it.
