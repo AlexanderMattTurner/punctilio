@@ -139,16 +139,24 @@ jobs:
     # TEMPLATE_SYNC_ORG. A fork that hosts its own template sets that variable,
     # which redirects the files the sync copies, and edits the owner on this line
     # to run its own copy of the sync tooling too.
-    uses: AlexanderMattTurner/claude-automation-template/.github/workflows/template-sync-reusable.yaml@982dbdcaf5819ced4ee227c8f8f762c7f1e9e687 # pin-comment-ok: the template publishes no release tags; main on 2026-11-29
+    uses: AlexanderMattTurner/claude-automation-template/.github/workflows/template-sync-reusable.yaml@e76f3486e5df633e17f5e575c753fd41f527b332 # pin-comment-ok: the template publishes no release tags; main on 2026-12-26
     # Named one by one: `secrets: inherit` reaches no caller outside the
     # template owner's organization or enterprise, and it would hand the
     # template's scripts every other secret this repo holds.
     secrets:
       TEMPLATE_SYNC_TOKEN_ORG: ${{ secrets.TEMPLATE_SYNC_TOKEN_ORG }}
+      # The conflict resolver tries these in order and moves to the next when one is
+      # refused. An unset one is skipped. A pin older than the numbered ones refuses
+      # them, and the run then ends in `startup_failure`.
       CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK }}
+      CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_2: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_2 }}
+      CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_3: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_3 }}
+      CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_4: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_4 }}
+      CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_5: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_5 }}
+      CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_6: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK_6 }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     with:
-      template-ref: 982dbdcaf5819ced4ee227c8f8f762c7f1e9e687
+      template-ref: e76f3486e5df633e17f5e575c753fd41f527b332
       dry-run: ${{ inputs.dry-run == true }}
       # Paths to exclude from syncing. An entry names one file or one directory,
       # and a directory entry covers every file under it.
