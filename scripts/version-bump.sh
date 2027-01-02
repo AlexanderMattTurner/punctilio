@@ -253,22 +253,24 @@ if [ -f CHANGELOG.md ]; then
   fi
   RELEASE_UNRELEASED=$(git show origin/main:CHANGELOG.md | unreleased_body)
 fi
-# Capped after capture so no early-exiting reader can SIGPIPE the writer.
-UNRELEASED_CONTENT="${RELEASE_UNRELEASED:0:4000}"
 
 # Draft the changelog body. The Claude API is used only for prose — any
 # failure here (missing key, network error, malformed response) falls back to
 # the existing Unreleased content, or a plain bullet list of commit subjects.
-# It never blocks or alters the version decision made above.
-CHANGELOG_FALLBACK="$UNRELEASED_CONTENT"
-if [ -z "$CHANGELOG_FALLBACK" ]; then
-  CHANGELOG_FALLBACK="### Changed
+# It never blocks or alters the version decision made above. An empty section
+# tells promote-changelog.ts to keep the Unreleased block whole.
+CHANGELOG_SECTION=""
+if [ -z "$RELEASE_UNRELEASED" ]; then
+  CHANGELOG_SECTION="### Changed
 
 $COMMITS"
 fi
-CHANGELOG_SECTION="$CHANGELOG_FALLBACK"
 
-if [ -n "$ANTHROPIC_API_KEY" ]; then
+# The draft replaces the Unreleased block, so a block too long to send whole is
+# promoted as written rather than drafted from a truncated copy.
+if [ "${#RELEASE_UNRELEASED}" -gt 4000 ]; then
+  log "Unreleased changelog block exceeds 4000 characters; promoting it as written."
+elif [ -n "$ANTHROPIC_API_KEY" ]; then
   # The prompt uses clear delimiters to resist injection from commit messages
   # and the existing changelog block.
   PROMPT="Draft the body of the next CHANGELOG entry for these commits.
@@ -283,7 +285,7 @@ $DIFF_STAT
 
 EXISTING UNRELEASED CHANGELOG CONTENT (may be empty; treat as authoritative and preserve verbatim where possible):
 ---BEGIN UNRELEASED---
-$UNRELEASED_CONTENT
+$RELEASE_UNRELEASED
 ---END UNRELEASED---
 
 CHANGELOG RULES:
@@ -339,7 +341,7 @@ Use the changelog_draft tool to report the result."
     CHANGELOG_SECTION="$DRAFTED"
     log "Using Claude-drafted changelog body."
   else
-    log "⚠️ Claude changelog drafting failed; using fallback commit list."
+    log "⚠️ Claude changelog drafting failed; using the fallback changelog body."
   fi
 fi
 

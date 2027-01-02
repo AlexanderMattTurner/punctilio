@@ -13,11 +13,8 @@
  * - Every release gets a dated section, which release-canary.sh checks against
  *   npm and the git tags. An empty draft keeps the existing Unreleased entries,
  *   or says the release has no user-facing changes when there are none.
- * - Writes diagnostics to stderr, successes to stdout.
- * - Unexpected errors are logged and the process still exits 0. `npm publish`
- *   has already succeeded by this point, and a CHANGELOG failure must not
- *   abort the surrounding bash script (which still needs to create and push
- *   the git tag).
+ * - Any failure exits non-zero. The release is already published and tagged, so
+ *   version-bump.sh retries, then fails the run asking for a manual docs push.
  * - File write is atomic (temp file + rename) so a crash mid-write leaves
  *   the original CHANGELOG intact.
  */
@@ -29,18 +26,13 @@ import { atomicWrite } from "./atomic-write.js"
 const CHANGELOG_PATH = "CHANGELOG.md"
 const NO_USER_FACING_CHANGES = "No user-facing changes."
 
-function warn(message: string): void {
-  process.stderr.write(`CHANGELOG update: ${message}\n`)
-}
-
-function readEnv(): { newVersion: string; releaseDate: string; section: string } | null {
+function readEnv(): { newVersion: string; releaseDate: string; section: string } {
   const required = ["NEW_VERSION", "RELEASE_DATE", "CHANGELOG_SECTION"] as const
   const values: Record<string, string | undefined> = {}
   for (const name of required) {
     const value = process.env[name]
     if (value === undefined || (value === "" && name !== "CHANGELOG_SECTION")) {
-      warn(`missing required env var ${name}; skipping.`)
-      return null
+      throw new Error(`missing required env var ${name}`)
     }
     values[name] = value
   }
@@ -52,12 +44,12 @@ function readEnv(): { newVersion: string; releaseDate: string; section: string }
 }
 
 /**
- * Strip a leading "## [vX.Y.Z]" heading the model may have emitted despite
- * being told "body only", then trim trailing whitespace. Returns the empty
- * string if nothing substantive is left.
+ * Strip leading `#`/`##` headings (a version or "Unreleased") the model may
+ * have emitted despite being told "body only"; the body's own sections are
+ * `###`. Returns the empty string if nothing substantive is left.
  */
 function normalizeBody(raw: string): string {
-  return raw.replace(/^\s*## \[[^\]]+\][^\n]*(?:\n+|$)/, "").trimEnd()
+  return raw.replace(/^(?:\s*#{1,2} [^\n]*(?:\n|$))+/, "").trim()
 }
 
 /**
@@ -85,13 +77,10 @@ function splitAroundUnreleased(
 
 function promoteUnreleased(): void {
   const env = readEnv()
-  if (!env) return
-
   const source = readFileSync(CHANGELOG_PATH, "utf8")
   const split = splitAroundUnreleased(source)
   if (!split) {
-    warn(`no "## Unreleased" heading in ${CHANGELOG_PATH}; skipping.`)
-    return
+    throw new Error(`no "## Unreleased" heading in ${CHANGELOG_PATH}`)
   }
 
   const body = normalizeBody(env.section) || split.body || NO_USER_FACING_CHANGES
@@ -107,11 +96,4 @@ function promoteUnreleased(): void {
   )
 }
 
-try {
-  promoteUnreleased()
-} catch (err) {
-  // Exit 0 deliberately: npm publish has already succeeded at this point in
-  // the release flow; a CHANGELOG hiccup must not abort the surrounding bash
-  // script and skip the tag push.
-  warn(`failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`)
-}
+promoteUnreleased()

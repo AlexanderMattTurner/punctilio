@@ -302,17 +302,31 @@ test("a range containing only release-docs commits is skipped, not re-released",
 // (status 141) once its output outgrows the pipe buffer, aborting the release
 // before it versions or publishes.
 const OVERSIZED_UNRELEASED_ENTRY = "- a changelog entry\n";
+const OVERSIZED_UNRELEASED = OVERSIZED_UNRELEASED_ENTRY.repeat(
+  (512 * 1024) / OVERSIZED_UNRELEASED_ENTRY.length,
+);
 
-test("an Unreleased section larger than the pipe buffer does not abort the run", () => {
+test("an Unreleased section larger than the pipe buffer is promoted whole", () => {
   const { dir, binDir } = makeReleaseSandbox(
-    `# Changelog\n\n## Unreleased\n\n${OVERSIZED_UNRELEASED_ENTRY.repeat(
-      (512 * 1024) / OVERSIZED_UNRELEASED_ENTRY.length,
-    )}\n## 0.0.0\n\n- seed\n`,
+    `# Changelog\n\n## Unreleased\n\n${OVERSIZED_UNRELEASED}\n## 0.0.0\n\n- seed\n`,
   );
   try {
-    const { status, stderr } = runScript(dir, binDir);
+    // A key is set, so only the size keeps the block from being drafted.
+    writeFileSync(join(binDir, "curl"), "#!/usr/bin/env bash\nexit 1\n");
+    chmodSync(join(binDir, "curl"), 0o755);
+    const { status, stderr } = runScript(dir, binDir, {
+      ANTHROPIC_API_KEY: "stub",
+    });
     assert.equal(status, 0, stderr.slice(-2000));
+    assert.match(stderr, /promoting it as written/);
     assert.match(stderr, /New version: 5\.1\.0/);
+    assert.equal(
+      git(dir, "show", "origin/main:CHANGELOG.md")
+        .split(/^## \[5\.1\.0\].*$/m)[1]
+        .split("\n## ")[0]
+        .trim(),
+      OVERSIZED_UNRELEASED.trim(),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -345,7 +359,7 @@ test("the commit list handed to the changelog drafter is capped at 20 lines, 100
 // A docs push that fails after the retries must fail the run, but only after
 // the vX.Y.Z tag reached the remote (otherwise the next run re-reads the
 // climbing npm version and bumps again), and without touching main.
-for (const { name, breakOrigin, failure } of [
+for (const { name, changelog, breakOrigin = () => {}, failure } of [
   {
     name: "the remote rejects the branch push",
     breakOrigin: (origin) => {
@@ -373,9 +387,14 @@ for (const { name, breakOrigin, failure } of [
     },
     failure: '"## Unreleased" changelog block changed during the release',
   },
+  {
+    name: "the changelog has no Unreleased heading to promote",
+    changelog: CHANGELOG_AT_5.replace("## Unreleased", "## [Unreleased]"),
+    failure: 'no "## Unreleased" heading in CHANGELOG.md',
+  },
 ]) {
   test(`when ${name}, the run fails after the tag landed and leaves main alone`, () => {
-    const { dir, binDir, origin } = makeReleaseSandbox();
+    const { dir, binDir, origin } = makeReleaseSandbox(changelog);
     try {
       breakOrigin(origin, dir, binDir);
 
@@ -448,10 +467,10 @@ for (const { name, draft, unreleased, promoted } of [
     promoted: "No user-facing changes.",
   },
   {
-    name: "a heading-only draft with no Unreleased entries",
-    draft: "## [5.1.0] - 2026-01-02\n",
-    unreleased: "",
-    promoted: "No user-facing changes.",
+    name: "a draft of only stray headings with an Unreleased entry",
+    draft: "## Unreleased\n\n## 5.1.0 - 2026-01-02\n",
+    unreleased: "### Fixed\n\n- a fix\n\n",
+    promoted: "### Fixed\n\n- a fix",
   },
   {
     name: "an empty draft with an Unreleased entry",
