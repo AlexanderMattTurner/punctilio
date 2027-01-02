@@ -66,7 +66,10 @@ else
 fi
 
 # The read-back below is the verdict, so a refusal here is reported, not fatal.
-if ! gh pr merge "$PR_NUMBER" "${merge_args[@]}"; then
+arm_ok=""
+if gh pr merge "$PR_NUMBER" "${merge_args[@]}"; then
+  arm_ok=1
+else
   echo "::warning::gh pr merge exited non-zero on PR #${PR_NUMBER}; reading the PR back." >&2
 fi
 
@@ -77,6 +80,13 @@ if [[ "$(jq -r '.merged' <<<"$pr")" == "true" ]]; then
 fi
 if [[ "$(jq -r '.auto_merge.enabled_by.login // ""' <<<"$pr")" == "$BOT_LOGIN" ]]; then
   echo "PR #${PR_NUMBER} is armed by ${BOT_LOGIN}. The required checks still gate the merge."
+  exit 0
+fi
+# A merge queue takes a green PR in at once and clears its auto_merge, so a PR
+# the App just queued reads as unarmed. A refused arm leaves a person's earlier
+# queue entry in place, which lands as that person, so it does not count.
+if [[ -n "$arm_ok" && "$(gh pr view "$PR_NUMBER" --json isInMergeQueue --jq '.isInMergeQueue')" == "true" ]]; then
+  echo "PR #${PR_NUMBER} is in the merge queue. The queue's checks still gate the merge."
   exit 0
 fi
 now_off=""

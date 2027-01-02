@@ -4,7 +4,8 @@ name: Merge bot
 # person's UTC offset. merge-bot-arm.sh states why.
 #
 # OPT-IN: the job is skipped until the repository (or organization) defines the
-# MERGE_BOT_CLIENT_ID variable. The README lists the App's permissions.
+# MERGE_BOT_CLIENT_ID variable. The App needs contents, pull requests and
+# workflows write access, and the repository needs 'Allow auto-merge' on.
 #
 # Two ways in, both needing a person:
 #   * arm auto-merge as usual, and this job re-arms it as the App;
