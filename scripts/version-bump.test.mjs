@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -76,10 +77,8 @@ function makeSandbox(npmStubBody, packageExtras = {}) {
 }
 
 /** Run the live script in `dir`; return {status, stderr, stdout}. */
-function runScript(dir, binDir, extraEnv = {}) {
+function runScript(dir, binDir) {
   const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
-  delete env.ANTHROPIC_API_KEY;
-  Object.assign(env, extraEnv);
   const res = spawnSync("bash", [LIVE_SCRIPT], {
     cwd: dir,
     env,
@@ -91,15 +90,18 @@ function runScript(dir, binDir, extraEnv = {}) {
 
 // `pnpm publish` succeeds offline (running an `on-publish` script beside the
 // stub, if any) and `pnpm exec` runs the repo's real tsx, so the README pin and
-// the CHANGELOG promotion run for real against main.
+// towncrier run for real against main.
 const PNPM_STUB = `#!/usr/bin/env bash\nif [[ "$1" == exec ]]; then exec "${join(REPO_ROOT, "node_modules", ".bin")}/$2" "\${@:3}"; fi\nif [[ -x "$(dirname "$0")/on-publish" ]]; then "$(dirname "$0")/on-publish"; fi\n`;
 const README_AT_5 =
   "# sandbox\n\n- repo: https://github.com/AlexanderMattTurner/punctilio\n  rev: v5.0.0\n";
 const CHANGELOG_AT_5 =
-  "# Changelog\n\n## Unreleased\n\n## [5.0.0] - 2026-01-01\n\n- old\n";
+  "# Changelog\n\n<!-- towncrier release notes start -->\n\n## [5.0.0] - 2026-01-01\n\n- old\n";
 
-/** A sandbox whose releasable HEAD is pushed to a bare origin's main. */
-function makeReleaseSandbox(changelog = CHANGELOG_AT_5) {
+/**
+ * A sandbox whose releasable HEAD is pushed to a bare origin's main, holding
+ * `fragments` (file name to content) in changelog.d/.
+ */
+function makeReleaseSandbox(fragments = {}) {
   const { dir, binDir } = makeSandbox(
     'if [[ "$2" == *@* ]]; then exit 1; else echo "5.0.0"; fi',
   );
@@ -111,9 +113,15 @@ function makeReleaseSandbox(changelog = CHANGELOG_AT_5) {
   const origin = join(dir, "origin.git");
   git(dir, "init", "-q", "--bare", origin);
   git(dir, "remote", "add", "origin", origin);
-  writeFileSync(join(dir, "CHANGELOG.md"), changelog);
+  writeFileSync(join(dir, "CHANGELOG.md"), CHANGELOG_AT_5);
   writeFileSync(join(dir, "README.md"), README_AT_5);
-  git(dir, "add", "CHANGELOG.md", "README.md");
+  copyFileSync(join(REPO_ROOT, "towncrier.toml"), join(dir, "towncrier.toml"));
+  mkdirSync(join(dir, "changelog.d"));
+  writeFileSync(join(dir, "changelog.d", ".gitkeep"), "");
+  for (const [name, content] of Object.entries(fragments)) {
+    writeFileSync(join(dir, "changelog.d", name), content);
+  }
+  git(dir, "add", "CHANGELOG.md", "README.md", "towncrier.toml", "changelog.d");
   git(dir, "commit", "-q", "-m", "feat: releasable work");
   git(dir, "push", "-q", "origin", "HEAD:main");
   return { dir, binDir, origin };
@@ -123,12 +131,30 @@ function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-/** Merge a commit to origin's main from another clone, as a PR landing mid-release. */
+/** main's changelog with the 5.1.0 release date masked, and its fragment files. */
+function releasedDocs(dir) {
+  return {
+    changelog: git(dir, "show", "origin/main:CHANGELOG.md").replace(
+      /^## \[5\.1\.0\] - \d{4}-\d{2}-\d{2}$/m,
+      "## [5.1.0] - DATE",
+    ),
+    fragments: git(dir, "ls-tree", "--name-only", "origin/main:changelog.d").split("\n"),
+  };
+}
+
+/**
+ * Merge a commit to origin's main from another clone, as a PR landing
+ * mid-release. A null content deletes the file.
+ */
 function mergeToMain(origin, dir, subject, files) {
   const other = join(dir, "other");
   git(dir, "clone", "-q", "--branch", "main", origin, other);
   for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(other, name), content);
+    if (content === null) {
+      rmSync(join(other, name));
+    } else {
+      writeFileSync(join(other, name), content);
+    }
   }
   git(other, "add", "-A");
   git(other, "-c", "user.name=o", "-c", "user.email=o@o.test", "commit", "-q", "-m", subject);
@@ -296,138 +322,102 @@ test("a range containing only release-docs commits is skipped, not re-released",
   }
 });
 
-// --- Truncation never aborts the run -----------------------------------------
-// The script runs under `set -euo pipefail`, so a size cap built from a pipe
-// whose reader closes early (`... | head -c N`) kills the writer with SIGPIPE
-// (status 141) once its output outgrows the pipe buffer, aborting the release
-// before it versions or publishes.
-const OVERSIZED_UNRELEASED_ENTRY = "- a changelog entry\n";
-const OVERSIZED_UNRELEASED = OVERSIZED_UNRELEASED_ENTRY.repeat(
-  (512 * 1024) / OVERSIZED_UNRELEASED_ENTRY.length,
-);
-
-test("an Unreleased section larger than the pipe buffer is promoted whole", () => {
-  const { dir, binDir } = makeReleaseSandbox(
-    `# Changelog\n\n## Unreleased\n\n${OVERSIZED_UNRELEASED}\n## 0.0.0\n\n- seed\n`,
-  );
+// A docs push that fails after the retries must fail the run, but only after
+// the vX.Y.Z tag reached the remote (otherwise the next run re-reads the
+// climbing npm version and bumps again), and without touching main.
+test("when the remote rejects the docs push, the run fails after the tag landed and leaves main alone", () => {
+  const { dir, binDir, origin } = makeReleaseSandbox();
   try {
-    // A key is set, so only the size keeps the block from being drafted.
-    writeFileSync(join(binDir, "curl"), "#!/usr/bin/env bash\nexit 1\n");
-    chmodSync(join(binDir, "curl"), 0o755);
-    const { status, stderr } = runScript(dir, binDir, {
-      ANTHROPIC_API_KEY: "stub",
-    });
-    assert.equal(status, 0, stderr.slice(-2000));
-    assert.match(stderr, /promoting it as written/);
-    assert.match(stderr, /New version: 5\.1\.0/);
-    assert.equal(
-      git(dir, "show", "origin/main:CHANGELOG.md")
-        .split(/^## \[5\.1\.0\].*$/m)[1]
-        .split("\n## ")[0]
-        .trim(),
-      OVERSIZED_UNRELEASED.trim(),
+    const preReceive = join(origin, "hooks", "pre-receive");
+    writeFileSync(
+      preReceive,
+      '#!/usr/bin/env bash\nwhile read -r _old _new ref; do\n  [[ "$ref" == refs/heads/* ]] && exit 1\ndone\nexit 0\n',
+    );
+    chmodSync(preReceive, 0o755);
+
+    const { status, stderr } = runScript(dir, binDir);
+    assert.notEqual(status, 0, "a failed docs push must fail the run");
+    const tagIndex = stderr.indexOf("Pushed tag v5.1.0");
+    assert.ok(tagIndex !== -1, stderr);
+    assert.ok(stderr.indexOf("failed to push the release-docs update") > tagIndex, stderr);
+    assert.match(git(dir, "ls-remote", "--tags", origin), /refs\/tags\/v5\.1\.0/);
+    assert.doesNotMatch(
+      git(dir, "log", "--format=%s", "-1", "origin/main"),
+      /^docs: release/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("the commit list handed to the changelog drafter is capped at 20 lines, 100 characters each, 2000 in total", () => {
-  const { dir, binDir } = makeSandbox(NPM_AT_5_STUB);
+test("a fragment towncrier rejects stops the release before anything ships", () => {
+  const { dir, binDir, origin } = makeReleaseSandbox({ "7.fxied.md": "a fix\n" });
   try {
-    for (let index = 0; index < 30; index += 1) {
-      execFileSync(
-        "git",
-        ["commit", "-q", "--allow-empty", "-m", `fix: ${"x".repeat(150)}`],
-        { cwd: dir },
-      );
-    }
+    const published = join(binDir, "published");
+    writeFileSync(
+      join(binDir, "on-publish"),
+      `#!/usr/bin/env bash\ntouch "${published}"\n`,
+    );
+    chmodSync(join(binDir, "on-publish"), 0o755);
+
     const { status, stderr } = runScript(dir, binDir);
-    assert.equal(status, 0, stderr);
-    const listed = stderr
-      .split("Commits to analyze:\n")[1]
-      .split("\nConventional Commits bump level")[0];
-    const lines = listed.split("\n");
-    assert.equal(lines.length, 20);
-    assert.ok(lines.every((line) => line.length <= 100));
-    assert.equal(listed.length, 2000);
+    assert.notEqual(status, 0, stderr);
+    assert.match(stderr, /Invalid news fragment name: 7\.fxied\.md/);
+    assert.match(stderr, /could not build the changelog section for v5\.1\.0/);
+    assert.ok(!existsSync(published), stderr);
+    assert.equal(git(dir, "ls-remote", "--tags", origin), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// A docs push that fails after the retries must fail the run, but only after
-// the vX.Y.Z tag reached the remote (otherwise the next run re-reads the
-// climbing npm version and bumps again), and without touching main.
-for (const { name, changelog, breakOrigin = () => {}, failure } of [
+// release-canary.sh fails until CHANGELOG.md's top dated heading matches npm, so
+// a release with no fragments must still get a section.
+for (const { name, fragments, section } of [
   {
-    name: "the remote rejects the branch push",
-    breakOrigin: (origin) => {
-      const preReceive = join(origin, "hooks", "pre-receive");
-      writeFileSync(
-        preReceive,
-        '#!/usr/bin/env bash\nwhile read -r _old _new ref; do\n  [[ "$ref" == refs/heads/* ]] && exit 1\ndone\nexit 0\n',
-      );
-      chmodSync(preReceive, 0o755);
-    },
-    failure: "failed to push the release-docs update",
+    name: "no fragments",
+    fragments: {},
+    section: "No significant changes.",
   },
   {
-    name: "a merge during the publish adds an Unreleased changelog entry",
-    breakOrigin: (origin, dir, binDir) => {
-      writeFileSync(
-        join(dir, "mid-release-CHANGELOG.md"),
-        CHANGELOG_AT_5.replace("## Unreleased\n", "## Unreleased\n\n- a mid-release entry\n"),
-      );
-      writeFileSync(
-        join(binDir, "on-publish"),
-        `#!/usr/bin/env bash\nset -e\ngit clone -q --branch main "${origin}" "${dir}/other"\ncd "${dir}/other"\ncp "${dir}/mid-release-CHANGELOG.md" CHANGELOG.md\ngit -c user.name=o -c user.email=o@o.test commit -q -am "docs: note a change"\ngit push -q origin main\n`,
-      );
-      chmodSync(join(binDir, "on-publish"), 0o755);
-    },
-    failure: '"## Unreleased" changelog block changed during the release',
-  },
-  {
-    name: "the changelog has no Unreleased heading to promote",
-    changelog: CHANGELOG_AT_5.replace("## Unreleased", "## [Unreleased]"),
-    failure: 'no "## Unreleased" heading in CHANGELOG.md',
+    name: "fragments with and without an issue number",
+    fragments: { "7.fixed.md": "a fix\n", "+no-issue.added.md": "a feature\n" },
+    section:
+      "### Added\n\n- a feature\n\n### Fixed\n\n- a fix ([#7](https://github.com/AlexanderMattTurner/punctilio/issues/7))",
   },
 ]) {
-  test(`when ${name}, the run fails after the tag landed and leaves main alone`, () => {
-    const { dir, binDir, origin } = makeReleaseSandbox(changelog);
+  test(`a release with ${name} gets a dated changelog section`, () => {
+    const { dir, binDir } = makeReleaseSandbox(fragments);
     try {
-      breakOrigin(origin, dir, binDir);
-
       const { status, stderr } = runScript(dir, binDir);
-      assert.notEqual(status, 0, "a failed docs push must fail the run");
-      const tagIndex = stderr.indexOf("Pushed tag v5.1.0");
-      assert.ok(tagIndex !== -1, stderr);
-      assert.ok(stderr.indexOf(failure) > tagIndex, stderr);
-      assert.match(git(dir, "ls-remote", "--tags", origin), /refs\/tags\/v5\.1\.0/);
-      assert.doesNotMatch(
-        git(dir, "log", "--format=%s", "-1", "origin/main"),
-        /^docs: release/,
-      );
+      assert.equal(status, 0, stderr);
+      assert.deepEqual(releasedDocs(dir), {
+        changelog: `# Changelog\n\n<!-- towncrier release notes start -->\n\n## [5.1.0] - DATE\n\n${section}\n\n\n## [5.0.0] - 2026-01-01\n\n- old`,
+        fragments: [".gitkeep"],
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 }
 
-test("a release that merges to main mid-release gets the docs built on top of it", () => {
+test("a release ships its own fragments, not ones already shipped or merged mid-release", () => {
   // The previous release's docs commit landed after this run checked out, so
-  // both rewrite the same CHANGELOG anchor and README rev line, and HEAD's
-  // Unreleased entry is one that release already shipped.
-  const { dir, binDir, origin } = makeReleaseSandbox(
-    CHANGELOG_AT_5.replace("## Unreleased\n", "## Unreleased\n\n- fix\n"),
-  );
+  // both rewrite the same CHANGELOG anchor and README rev line, and HEAD still
+  // holds a fragment that release shipped.
+  const { dir, binDir, origin } = makeReleaseSandbox({
+    "1.fixed.md": "already shipped\n",
+    "2.fixed.md": "ships now\n",
+  });
   try {
     mergeToMain(origin, dir, "docs: release 5.0.1 [skip ci]", {
       "CHANGELOG.md": CHANGELOG_AT_5.replace(
-        "## Unreleased\n",
-        "## Unreleased\n\n## [5.0.1] - 2026-01-02\n\n- fix\n",
+        "## [5.0.0]",
+        "## [5.0.1] - 2026-01-02\n\n- already shipped\n\n## [5.0.0]",
       ),
       "README.md": README_AT_5.replace("v5.0.0", "v5.0.1"),
+      "changelog.d/1.fixed.md": null,
+      "changelog.d/3.fixed.md": "waits for the next release\n",
     });
 
     const { status, stderr } = runScript(dir, binDir);
@@ -436,13 +426,11 @@ test("a release that merges to main mid-release gets the docs built on top of it
       "docs: release 5.1.0 [skip ci]",
       "docs: release 5.0.1 [skip ci]",
     ]);
-    assert.equal(
-      git(dir, "show", "origin/main:CHANGELOG.md").replace(
-        /^## \[5\.1\.0\] - \d{4}-\d{2}-\d{2}$/m,
-        "## [5.1.0] - DATE",
-      ),
-      "# Changelog\n\n## Unreleased\n\n## [5.1.0] - DATE\n\n### Changed\n\n- feat: releasable work\n\n## [5.0.1] - 2026-01-02\n\n- fix\n\n## [5.0.0] - 2026-01-01\n\n- old",
-    );
+    assert.deepEqual(releasedDocs(dir), {
+      changelog:
+        "# Changelog\n\n<!-- towncrier release notes start -->\n\n## [5.1.0] - DATE\n\n### Fixed\n\n- ships now ([#2](https://github.com/AlexanderMattTurner/punctilio/issues/2))\n\n\n## [5.0.1] - 2026-01-02\n\n- already shipped\n\n## [5.0.0] - 2026-01-01\n\n- old",
+      fragments: [".gitkeep", "3.fixed.md"],
+    });
     assert.equal(
       git(dir, "show", "origin/main:README.md"),
       README_AT_5.replace("v5.0.0", "v5.1.0").trim(),
@@ -450,75 +438,14 @@ test("a release that merges to main mid-release gets the docs built on top of it
     assert.equal(git(dir, "log", "-1", "--format=%s"), "feat: releasable work");
     assert.equal(
       git(dir, "diff", "--name-only", "origin/main~1", "origin/main"),
-      "CHANGELOG.md\nREADME.md",
+      "CHANGELOG.md\nREADME.md\nchangelog.d/2.fixed.md",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// release-canary.sh fails until CHANGELOG.md's top dated heading matches npm, so
-// a draft with nothing user-visible to report must still promote a section.
-for (const { name, draft, unreleased, promoted } of [
-  {
-    name: "an empty draft with no Unreleased entries",
-    draft: "",
-    unreleased: "",
-    promoted: "No user-facing changes.",
-  },
-  {
-    name: "a draft of only stray headings with an Unreleased entry",
-    draft: "## Unreleased\n\n## 5.1.0 - 2026-01-02\n",
-    unreleased: "### Fixed\n\n- a fix\n\n",
-    promoted: "### Fixed\n\n- a fix",
-  },
-  {
-    name: "an empty draft with an Unreleased entry",
-    draft: "",
-    unreleased: "### Fixed\n\n- a fix\n\n",
-    promoted: "### Fixed\n\n- a fix",
-  },
-]) {
-  test(`${name} still gives the release a dated changelog section`, () => {
-    const { dir, binDir } = makeReleaseSandbox(
-      CHANGELOG_AT_5.replace(
-        "## Unreleased\n\n",
-        (heading) => heading + unreleased,
-      ),
-    );
-    try {
-      const response = join(binDir, "response.json");
-      writeFileSync(
-        response,
-        JSON.stringify({
-          content: [{ type: "tool_use", input: { changelog_section: draft } }],
-        }),
-      );
-      writeFileSync(
-        join(binDir, "curl"),
-        `#!/usr/bin/env bash\nexec cat "${response}"\n`,
-      );
-      chmodSync(join(binDir, "curl"), 0o755);
-
-      const { status, stderr } = runScript(dir, binDir, {
-        ANTHROPIC_API_KEY: "stub",
-      });
-      assert.equal(status, 0, stderr);
-      assert.match(stderr, /Using Claude-drafted changelog body\./);
-      assert.equal(
-        git(dir, "show", "origin/main:CHANGELOG.md").replace(
-          /^## \[5\.1\.0\] - \d{4}-\d{2}-\d{2}$/m,
-          "## [5.1.0] - DATE",
-        ),
-        `# Changelog\n\n## Unreleased\n\n## [5.1.0] - DATE\n\n${promoted}\n\n## [5.0.0] - 2026-01-01\n\n- old`,
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-}
-
-test("a docs push whose acknowledgment is lost is not promoted twice", () => {
+test("a docs push whose acknowledgment is lost does not add a second section", () => {
   const { dir, binDir } = makeReleaseSandbox();
   try {
     // The first push to main lands on the remote but reports failure.

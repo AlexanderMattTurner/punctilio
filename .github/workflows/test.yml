@@ -58,6 +58,9 @@ jobs:
       - name: Install PR-review script dependency
         run: bash .github/scripts/install-input-sanitizer.sh
 
+      - name: Set up uv (the release script tests run towncrier)
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+
       # .github/scripts run only on ubuntu runners, where GNU `timeout` exists
       # (install-claude-cli.sh and others call it); macOS ships no `timeout`, so
       # their tests run on the Linux and Windows legs. scripts/ holds the

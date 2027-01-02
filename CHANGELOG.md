@@ -1,10 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-
-- Every release now gets a changelog section, including one with no user-facing changes.
+<!-- towncrier release notes start -->
 
 ## [5.7.0] - 2026-11-21
 

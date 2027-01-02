@@ -101,6 +101,9 @@ jobs:
       - name: Run pre-commit
         run: uvx pre-commit==4.6.0 run --all-files
 
+      - name: Check changelog fragments
+        run: bash scripts/towncrier.sh build --draft --version 0.0.0
+
   # Stable Required check: runs even when a needed job is cancelled/skipped, so
   # a protected branch never gets stuck on a check that never reports.
   lint-passed: # required-check: true

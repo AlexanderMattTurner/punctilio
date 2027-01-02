@@ -45,7 +45,13 @@ If your change adds or modifies a regex, expect both gates to weigh in.
 
 ## Changelog
 
-`CHANGELOG.md` keeps an `## Unreleased` section at the top. Add a bullet there describing your change; on publish, `scripts/promote-changelog.ts` promotes that block into a dated version section. Don’t add dated sections yourself.
+Don’t edit `CHANGELOG.md`. [towncrier](https://towncrier.readthedocs.io/) builds it at release time from one file per change in `changelog.d/`, named `<issue or PR number>.<type>.md`, or `+<any-name>.<type>.md` when there is no number. The type is `added`, `changed`, `deprecated`, `removed`, `fixed`, or `security`. To add one (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+bash scripts/towncrier.sh create --content "Describe the change for users." 323.fixed.md
+```
+
+Skip the file when users won’t notice the change. A release with no files gets a section that says “No significant changes.”
 
 ## CI
 
