@@ -76,9 +76,10 @@ function makeSandbox(npmStubBody, packageExtras = {}) {
 }
 
 /** Run the live script in `dir`; return {status, stderr, stdout}. */
-function runScript(dir, binDir) {
+function runScript(dir, binDir, extraEnv = {}) {
   const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
   delete env.ANTHROPIC_API_KEY;
+  Object.assign(env, extraEnv);
   const res = spawnSync("bash", [LIVE_SCRIPT], {
     cwd: dir,
     env,
@@ -436,6 +437,67 @@ test("a release that merges to main mid-release gets the docs built on top of it
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// release-canary.sh fails until CHANGELOG.md's top dated heading matches npm, so
+// a draft with nothing user-visible to report must still promote a section.
+for (const { name, draft, unreleased, promoted } of [
+  {
+    name: "an empty draft with no Unreleased entries",
+    draft: "",
+    unreleased: "",
+    promoted: "No user-facing changes.",
+  },
+  {
+    name: "a heading-only draft with no Unreleased entries",
+    draft: "## [5.1.0] - 2026-01-02\n",
+    unreleased: "",
+    promoted: "No user-facing changes.",
+  },
+  {
+    name: "an empty draft with an Unreleased entry",
+    draft: "",
+    unreleased: "### Fixed\n\n- a fix\n\n",
+    promoted: "### Fixed\n\n- a fix",
+  },
+]) {
+  test(`${name} still gives the release a dated changelog section`, () => {
+    const { dir, binDir } = makeReleaseSandbox(
+      CHANGELOG_AT_5.replace(
+        "## Unreleased\n\n",
+        (heading) => heading + unreleased,
+      ),
+    );
+    try {
+      const response = join(binDir, "response.json");
+      writeFileSync(
+        response,
+        JSON.stringify({
+          content: [{ type: "tool_use", input: { changelog_section: draft } }],
+        }),
+      );
+      writeFileSync(
+        join(binDir, "curl"),
+        `#!/usr/bin/env bash\nexec cat "${response}"\n`,
+      );
+      chmodSync(join(binDir, "curl"), 0o755);
+
+      const { status, stderr } = runScript(dir, binDir, {
+        ANTHROPIC_API_KEY: "stub",
+      });
+      assert.equal(status, 0, stderr);
+      assert.match(stderr, /Using Claude-drafted changelog body\./);
+      assert.equal(
+        git(dir, "show", "origin/main:CHANGELOG.md").replace(
+          /^## \[5\.1\.0\] - \d{4}-\d{2}-\d{2}$/m,
+          "## [5.1.0] - DATE",
+        ),
+        `# Changelog\n\n## Unreleased\n\n## [5.1.0] - DATE\n\n${promoted}\n\n## [5.0.0] - 2026-01-01\n\n- old`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test("a docs push whose acknowledgment is lost is not promoted twice", () => {
   const { dir, binDir } = makeReleaseSandbox();

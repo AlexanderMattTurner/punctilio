@@ -88,7 +88,7 @@ push_release_docs() {
   if [ -f README.md ]; then
     NEW_VERSION="$NEW_VERSION" pnpm exec tsx "$SCRIPT_DIR/pin-readme-rev.ts" || return
   fi
-  if [ -f CHANGELOG.md ] && [ -n "$CHANGELOG_SECTION" ]; then
+  if [ -f CHANGELOG.md ]; then
     NEW_VERSION="$NEW_VERSION" \
     RELEASE_DATE="$RELEASE_DATE" \
     CHANGELOG_SECTION="$CHANGELOG_SECTION" \
@@ -332,7 +332,8 @@ Use the changelog_draft tool to report the result."
 
   # `strings` rejects a missing/non-string field, and `jq -e` exits non-zero
   # when nothing matches — both cases keep the fallback. An intentionally
-  # empty string from the model is honored (nothing user-visible to report).
+  # empty string from the model (nothing user-visible to report) is passed on;
+  # promote-changelog.ts still gives the release a dated section.
   if DRAFTED=$(jq -er 'first(.content[]? | select(.type == "tool_use") | .input.changelog_section | strings)' \
       <<< "$RESPONSE" 2>/dev/null); then
     CHANGELOG_SECTION="$DRAFTED"

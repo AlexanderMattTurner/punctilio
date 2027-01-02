@@ -7,9 +7,12 @@
  *
  *   NEW_VERSION        — the semver string, e.g. "1.2.3"
  *   RELEASE_DATE       — "YYYY-MM-DD" in UTC
- *   CHANGELOG_SECTION  — markdown body for the new dated section
+ *   CHANGELOG_SECTION  — markdown body for the new dated section; may be empty
  *
  * Behavior:
+ * - Every release gets a dated section, which release-canary.sh checks against
+ *   npm and the git tags. An empty draft keeps the existing Unreleased entries,
+ *   or says the release has no user-facing changes when there are none.
  * - Writes diagnostics to stderr, successes to stdout.
  * - Unexpected errors are logged and the process still exits 0. `npm publish`
  *   has already succeeded by this point, and a CHANGELOG failure must not
@@ -24,6 +27,7 @@ import { readFileSync } from "node:fs"
 import { atomicWrite } from "./atomic-write.js"
 
 const CHANGELOG_PATH = "CHANGELOG.md"
+const NO_USER_FACING_CHANGES = "No user-facing changes."
 
 function warn(message: string): void {
   process.stderr.write(`CHANGELOG update: ${message}\n`)
@@ -34,7 +38,7 @@ function readEnv(): { newVersion: string; releaseDate: string; section: string }
   const values: Record<string, string | undefined> = {}
   for (const name of required) {
     const value = process.env[name]
-    if (!value) {
+    if (value === undefined || (value === "" && name !== "CHANGELOG_SECTION")) {
       warn(`missing required env var ${name}; skipping.`)
       return null
     }
@@ -53,7 +57,7 @@ function readEnv(): { newVersion: string; releaseDate: string; section: string }
  * string if nothing substantive is left.
  */
 function normalizeBody(raw: string): string {
-  return raw.replace(/^\s*## \[[^\]]+\][^\n]*\n+/, "").trimEnd()
+  return raw.replace(/^\s*## \[[^\]]+\][^\n]*(?:\n+|$)/, "").trimEnd()
 }
 
 /**
@@ -63,7 +67,7 @@ function normalizeBody(raw: string): string {
  */
 function splitAroundUnreleased(
   source: string,
-): { before: string; afterBlock: string } | null {
+): { before: string; body: string; afterBlock: string } | null {
   const markerMatch = source.match(/^## Unreleased[ \t]*$/m)
   if (!markerMatch || markerMatch.index === undefined) return null
 
@@ -74,6 +78,7 @@ function splitAroundUnreleased(
 
   return {
     before: source.slice(0, markerMatch.index),
+    body: source.slice(blockStart, bodyEnd).trim(),
     afterBlock: source.slice(bodyEnd),
   }
 }
@@ -89,11 +94,7 @@ function promoteUnreleased(): void {
     return
   }
 
-  const body = normalizeBody(env.section)
-  if (!body) {
-    warn("drafted changelog body is empty; skipping.")
-    return
-  }
+  const body = normalizeBody(env.section) || split.body || NO_USER_FACING_CHANGES
 
   const dated = `## [${env.newVersion}] - ${env.releaseDate}\n\n${body}\n`
   const updated =

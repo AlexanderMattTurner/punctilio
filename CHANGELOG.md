@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Every release now gets a changelog section, including one with no user-facing changes.
+
 ## [5.7.0] - 2026-11-21
 
 ### Added
